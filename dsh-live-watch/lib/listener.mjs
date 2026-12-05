@@ -168,19 +168,42 @@ async function sendDanmaku(msg) {
 }
 
 // 送一个粉丝团灯牌（一次一个，有冷却和单次运行上限）
+// 2026-12 起 B 站关闭旧接口 /gift/v2/gift/send，改走 /xlive/revenue/v2/gift/sendGoldMultiUser，
+// 且必须带 WBI 签名（w_rid/wts），否则返回 -400「当前版本不支持送礼」。
 async function sendGift(num = 1, force = false) {
   if (DRY) { log('[dry] 想送 粉丝团灯牌 x' + num); return true; }
   if (!force && Date.now() - lastGiftAt < GIFT_COOLDOWN_MS) return false;
   if (giftCount >= GIFT_MAX) return false;
-  const body = new URLSearchParams({
-    uid: ROOM_UID || '1489060651', ruid: ROOM_UID || '1489060651', gift_id: String(GIFT_ID), gift_num: String(num), num: String(num),
-    price: String(GIFT_PRICE), platform: 'pc', biz_id: ROOM, biz_type: 'pc', storm_beat_id: '0', metadata: '',
-    coin_type: 'gold', csrf: cred.bili_jct, csrf_token: cred.bili_jct, rnd: String(Date.now())
-  }).toString();
-  const res = await fetch(`${SERVER}/gift/v2/gift/send`, {
+  if (!ROOM_UID) await resolveRoomUid();
+  const anchor = Number(ROOM_UID) || Number(cred.dedeuserid);
+  const payload = {
+    uid: String(cred.dedeuserid),
+    gift_id: String(GIFT_ID),
+    ruid: String(anchor),
+    send_ruid: '0',
+    gift_num: String(num),
+    coin_type: 'gold',
+    bag_id: '0',
+    platform: 'pc',
+    biz_code: 'Live',
+    biz_id: String(ROOM),
+    storm_beat_id: '0',
+    metadata: '',
+    price: String(GIFT_PRICE),
+    receive_users: JSON.stringify([{ uid: anchor }]),
+    live_statistics: JSON.stringify({
+      pc_client: 'pcWeb', jumpfrom: '71006', room_category: '0', source_event: 0, trackid: '',
+      official_channel: { program_room_id: '-99998', program_up_id: '-99998' }
+    }),
+    statistics: JSON.stringify({ platform: 5, pc_client: 'pcWeb', appId: 100 }),
+    web_location: '444.8',
+    csrf: cred.bili_jct
+  };
+  const wbi = await getWbiKeys();
+  const qs = signParams(payload, wbi.mixin);
+  const res = await fetch(`${SERVER}/xlive/revenue/v2/gift/sendGoldMultiUser?${qs}`, {
     method: 'POST',
-    headers: { cookie, 'user-agent': UA, referer: `https://live.bilibili.com/${ROOM}`, origin: 'https://live.bilibili.com', 'content-type': 'application/x-www-form-urlencoded' },
-    body
+    headers: { cookie, 'user-agent': UA, referer: `https://live.bilibili.com/${ROOM}`, origin: 'https://live.bilibili.com', 'content-type': 'application/x-www-form-urlencoded' }
   });
   const j = await res.json();
   if (j.code !== 0) throw new Error(`gift code=${j.code} ${j.message || j.msg || ''}`);
